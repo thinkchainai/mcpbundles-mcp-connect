@@ -21,6 +21,7 @@ from mcpbundles_mcp_connect.public_config import (
     DEFAULT_PUBLIC_CONFIG_BASE_URL,
     INTEGRATION_DOC_URL,
     PublicConfigFetcher,
+    expected_connect_auth_issuers,
     fetch_public_config,
     jwks_url,
     oauth_authorization_server_metadata_url,
@@ -82,16 +83,15 @@ class McpbundlesConnectProvider(RemoteAuthProvider):
         )
         self.required_scopes = parsed_scopes
 
-        issuer = self.public_config["issuer"]
-        audiences = [
-            self.public_config["origin_resource"],
-            self.public_config["bundle_proxy_resource"],
-        ]
+        issuer = str(self.public_config["issuer"])
+        origin_resource = str(self.public_config["origin_resource"])
+        bundle_proxy_resource = str(self.public_config["bundle_proxy_resource"])
+        audiences = [origin_resource, bundle_proxy_resource]
 
         if token_verifier is None:
             token_verifier = McpbundlesJWTVerifier(
                 jwks_uri=jwks_url(self.public_config_base_url, listing_slug),
-                issuer=issuer,
+                issuer=expected_connect_auth_issuers(issuer),
                 algorithm="ES256",
                 audience=audiences,
                 required_scopes=self.required_scopes or None,
@@ -100,7 +100,11 @@ class McpbundlesConnectProvider(RemoteAuthProvider):
         tenant_as = AnyHttpUrl(tenant_base_url(self.public_config_base_url, listing_slug))
         advertised_scopes = scopes_supported
         if advertised_scopes is None:
-            advertised_scopes = self.public_config.get("scopes_supported")
+            scopes_raw = self.public_config.get("scopes_supported")
+            if isinstance(scopes_raw, list):
+                advertised_scopes = [
+                    scope for scope in scopes_raw if isinstance(scope, str)
+                ]
 
         super().__init__(
             token_verifier=token_verifier,

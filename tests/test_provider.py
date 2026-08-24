@@ -8,6 +8,7 @@ import pytest
 from mcpbundles_mcp_connect.fastmcp.jwt_verifier import McpbundlesJWTVerifier
 from mcpbundles_mcp_connect.fastmcp.provider import McpbundlesConnectProvider
 from mcpbundles_mcp_connect.middleware import McpbundlesHandshakeMiddleware
+from mcpbundles_mcp_connect.public_config import expected_connect_auth_issuers
 from .sample_data import (
     SAMPLE_OAUTH_METADATA,
     SAMPLE_PUBLIC_CONFIG,
@@ -29,7 +30,9 @@ def test_provider_configures_jwt_verifier() -> None:
     provider = _provider()
 
     assert isinstance(provider.token_verifier, McpbundlesJWTVerifier)
-    assert provider.token_verifier.issuer == SAMPLE_PUBLIC_CONFIG["issuer"]
+    assert provider.token_verifier.issuer == expected_connect_auth_issuers(
+        SAMPLE_PUBLIC_CONFIG["issuer"]
+    )
     assert provider.token_verifier.algorithm == "ES256"
     assert provider.token_verifier.audience == [
         SAMPLE_PUBLIC_CONFIG["origin_resource"],

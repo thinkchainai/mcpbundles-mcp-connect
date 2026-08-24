@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-08-24
+
+### Fixed
+
+- `McpbundlesConnectProvider` accepts tenant issuer tokens with or without a trailing slash (dual-issuer list aligned with upstream P7 fork and Scalekit migration pattern).
+- `scopes_supported` from public-config is filtered to string entries before advertising.
+
 ## [0.1.2] - 2026-08-05
 
 ### Added

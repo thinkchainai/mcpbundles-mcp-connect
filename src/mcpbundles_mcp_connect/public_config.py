@@ -38,6 +38,19 @@ def oauth_authorization_server_metadata_url(
     )
 
 
+def expected_connect_auth_issuers(issuer: str) -> list[str]:
+    """Accept tenant issuer with or without a trailing slash.
+
+    Connect Auth may advertise either form in public-config while tokens carry
+    the same logical issuer. Mirrors the dual-issuer migration pattern used by
+    ScalekitProvider during resource-scoped ``iss`` rollouts.
+    """
+    normalized = issuer.rstrip("/")
+    if normalized == issuer:
+        return [issuer, f"{issuer}/"]
+    return [issuer, normalized]
+
+
 class PublicConfigFetchError(RuntimeError):
     """Raised when tenant public-config cannot be loaded."""
 

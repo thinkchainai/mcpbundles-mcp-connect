@@ -7,6 +7,7 @@ import pytest
 
 from mcpbundles_mcp_connect.public_config import (
     PublicConfigFetchError,
+    expected_connect_auth_issuers,
     fetch_public_config,
     public_config_url,
 )
@@ -62,3 +63,19 @@ def test_fetch_public_config_missing_required_fields() -> None:
             )
 
     assert "origin_resource" in str(exc_info.value)
+
+
+def test_expected_connect_auth_issuers_without_trailing_slash() -> None:
+    issuer = "https://api.example.com/connect-auth/tenants/demo"
+    assert expected_connect_auth_issuers(issuer) == [
+        issuer,
+        f"{issuer}/",
+    ]
+
+
+def test_expected_connect_auth_issuers_with_trailing_slash() -> None:
+    issuer = "https://api.example.com/connect-auth/tenants/demo/"
+    assert expected_connect_auth_issuers(issuer) == [
+        issuer,
+        issuer.rstrip("/"),
+    ]
