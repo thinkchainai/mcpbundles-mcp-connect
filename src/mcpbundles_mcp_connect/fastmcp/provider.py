@@ -14,7 +14,7 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.utilities.auth import parse_scopes
 from fastmcp.utilities.logging import get_logger
 
-from mcpbundles_mcp_connect.fastmcp.jwt_verifier import McpbundlesJWTVerifier
+from mcpbundles_mcp_connect.fastmcp.jwt_verifier import McpbundlesTenantJWTVerifier
 
 from mcpbundles_mcp_connect.middleware import McpbundlesHandshakeMiddleware
 from mcpbundles_mcp_connect.public_config import (
@@ -89,10 +89,9 @@ class McpbundlesConnectProvider(RemoteAuthProvider):
         audiences = [origin_resource, bundle_proxy_resource]
 
         if token_verifier is None:
-            token_verifier = McpbundlesJWTVerifier(
+            token_verifier = McpbundlesTenantJWTVerifier(
                 jwks_uri=jwks_url(self.public_config_base_url, listing_slug),
                 issuer=expected_connect_auth_issuers(issuer),
-                algorithm="ES256",
                 audience=audiences,
                 required_scopes=self.required_scopes or None,
             )

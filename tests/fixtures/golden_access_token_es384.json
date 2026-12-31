@@ -1,0 +1,52 @@
+{
+  "description": "Golden Connect Auth ES384 access token for cross-framework provider tests.",
+  "issuer": "https://api.example.test/connect-auth/tenants/golden-demo/",
+  "origin_resource": "https://mcp.example.test/mcp",
+  "bundle_proxy_resource": "https://mcp.mcpbundles.test/bundle/golden-demo",
+  "expected": {
+    "user_id": "user-golden-001",
+    "organization_id": "org-golden-001",
+    "email": "builder@example.test",
+    "roles": [
+      "admin",
+      "editor"
+    ],
+    "client_id": "mcp-client-cursor-abc",
+    "scopes": [
+      "read",
+      "write"
+    ]
+  },
+  "claims": {
+    "sub": "user-golden-001",
+    "client_id": "mcp-client-cursor-abc",
+    "organization_id": "org-golden-001",
+    "email": "builder@example.test",
+    "roles": [
+      "admin",
+      "editor"
+    ],
+    "scope": "read write",
+    "iss": "https://api.example.test/connect-auth/tenants/golden-demo/",
+    "aud": [
+      "https://mcp.example.test/mcp",
+      "https://mcp.mcpbundles.test/bundle/golden-demo"
+    ],
+    "iat": 1700000000,
+    "exp": 4102444800
+  },
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-384",
+        "x": "q9zfJRcebLCSfTQgF4rQDb4IGj_tTLFaBYwwUuOtuuQK8s7rCkFNtq61zeXRYaRU",
+        "y": "unxbNxIouZrEadMRvl1Dbtk4eHtvKs5GD0qnXsSwRQPcmQPlbEbT6Ya7vwcn4CGP",
+        "kid": "golden-connect-auth-key-es384",
+        "alg": "ES384",
+        "use": "sig"
+      }
+    ]
+  },
+  "token": "eyJhbGciOiJFUzM4NCIsImtpZCI6ImdvbGRlbi1jb25uZWN0LWF1dGgta2V5LWVzMzg0IiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLWdvbGRlbi0wMDEiLCJjbGllbnRfaWQiOiJtY3AtY2xpZW50LWN1cnNvci1hYmMiLCJvcmdhbml6YXRpb25faWQiOiJvcmctZ29sZGVuLTAwMSIsImVtYWlsIjoiYnVpbGRlckBleGFtcGxlLnRlc3QiLCJyb2xlcyI6WyJhZG1pbiIsImVkaXRvciJdLCJzY29wZSI6InJlYWQgd3JpdGUiLCJpc3MiOiJodHRwczovL2FwaS5leGFtcGxlLnRlc3QvY29ubmVjdC1hdXRoL3RlbmFudHMvZ29sZGVuLWRlbW8vIiwiYXVkIjpbImh0dHBzOi8vbWNwLmV4YW1wbGUudGVzdC9tY3AiLCJodHRwczovL21jcC5tY3BidW5kbGVzLnRlc3QvYnVuZGxlL2dvbGRlbi1kZW1vIl0sImlhdCI6MTcwMDAwMDAwMCwiZXhwIjo0MTAyNDQ0ODAwfQ.abS58QCdAzby9Dnj0HdoI2Rqeyi_X6-Yzs9fhAamxRWA6nn2bFpxh_rCvy3445BaaurXi65u9NQNTmYpWmFmqEVNre_uL88ARG6sN6qYn2xdByOd3jFBH-RKA_k5sTCd"
+}
