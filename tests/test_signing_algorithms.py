@@ -7,10 +7,12 @@ import base64
 import hashlib
 import hmac
 import json
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import httpx
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
@@ -81,42 +83,84 @@ class ECKey:
         return f"{signing_input}.{_b64(raw)}"
 
 
+class Tenant(ThreadingHTTPServer):
+    """A local server for the tenant's key set.
+
+    A real server, because FastMCP 3 fetches keys with httpx and FastMCP 4 with
+    httpx2.
+    """
+
+    request_queue_size = 64
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _KeySetHandler)
+        self.keys: list[dict[str, str]] = []
+        self.key_set_reads = 0
+
+    def verifier(
+        self, required_scopes: list[str] | None = None, **config: object
+    ) -> McpbundlesTenantJWTVerifier:
+        provider = McpbundlesConnectProvider(
+            listing_slug="demo",
+            base_url="https://mcp.example.com",
+            public_config_base_url=f"http://127.0.0.1:{self.server_port}",
+            public_config={**SAMPLE_PUBLIC_CONFIG, **config},
+            required_scopes=required_scopes,
+        )
+        assert isinstance(provider.token_verifier, McpbundlesTenantJWTVerifier)
+        return provider.token_verifier
+
+    def golden_verifier(self, **config: object) -> McpbundlesTenantJWTVerifier:
+        golden = {
+            key: GOLDEN_ES384[key]
+            for key in ("issuer", "origin_resource", "bundle_proxy_resource")
+        }
+        return self.verifier(**{**golden, **config})
+
+    async def rejects(self, verifier: McpbundlesTenantJWTVerifier, token: str) -> bool:
+        """Whether the token was refused after its key set was read.
+
+        Without the read, a broken key server would pass every rejection test.
+        """
+        reads = self.key_set_reads
+        refused = await verifier.verify_token(token) is None
+        return refused and self.key_set_reads > reads
+
+
+class _KeySetHandler(BaseHTTPRequestHandler):
+    server: Tenant
+
+    def do_GET(self) -> None:
+        if self.path != "/connect-auth/tenants/demo/.well-known/jwks.json":
+            self.send_error(404)
+            return
+        self.server.key_set_reads += 1
+        body = json.dumps({"keys": self.server.keys}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Keep request lines out of the test output."""
+
+
 @pytest.fixture
-def published_keys(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
-    """The tenant's key set, served to every httpx client."""
-    keys: list[dict[str, str]] = []
-
-    async def get(self: httpx.AsyncClient, url: str, **kwargs: object) -> httpx.Response:
-        assert str(url).endswith("/connect-auth/tenants/demo/.well-known/jwks.json")
-        return httpx.Response(200, json={"keys": keys}, request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(httpx.AsyncClient, "get", get)
-    return keys
+def tenant() -> Iterator[Tenant]:
+    with Tenant() as server:
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
+        thread.start()
+        yield server
+        server.shutdown()
+        thread.join()
 
 
-def _verifier(**config: object) -> McpbundlesTenantJWTVerifier:
-    provider = McpbundlesConnectProvider(
-        listing_slug="demo",
-        base_url="https://mcp.example.com",
-        public_config={**SAMPLE_PUBLIC_CONFIG, **config},
-    )
-    assert isinstance(provider.token_verifier, McpbundlesTenantJWTVerifier)
-    return provider.token_verifier
-
-
-def _golden_verifier(**config: object) -> McpbundlesTenantJWTVerifier:
-    golden = {
-        key: GOLDEN_ES384[key]
-        for key in ("issuer", "origin_resource", "bundle_proxy_resource")
-    }
-    return _verifier(**{**golden, **config})
-
-
-async def test_accepts_golden_es384_token(published_keys: list) -> None:
-    published_keys.extend(GOLDEN_ES384["jwks"]["keys"])
+async def test_accepts_golden_es384_token(tenant: Tenant) -> None:
+    tenant.keys.extend(GOLDEN_ES384["jwks"]["keys"])
     expected = GOLDEN_ES384["expected"]
 
-    token = await _golden_verifier().verify_token(GOLDEN_ES384["token"])
+    token = await tenant.golden_verifier().verify_token(GOLDEN_ES384["token"])
 
     assert token is not None
     assert token.claims["sub"] == expected["user_id"]
@@ -125,10 +169,10 @@ async def test_accepts_golden_es384_token(published_keys: list) -> None:
     assert token.scopes == expected["scopes"]
 
 
-async def test_accepts_both_algorithms_from_one_key_set(published_keys: list) -> None:
+async def test_accepts_both_algorithms_from_one_key_set(tenant: Tenant) -> None:
     p256, p384 = ECKey("ES256", "p256"), ECKey("ES384", "p384")
-    published_keys.extend([p256.jwk, p384.jwk])
-    verifier = _verifier()
+    tenant.keys.extend([p256.jwk, p384.jwk])
+    verifier = tenant.verifier()
 
     # Interleaved on one verifier: no request may affect another's algorithm.
     results = await asyncio.gather(
@@ -142,11 +186,11 @@ async def test_accepts_both_algorithms_from_one_key_set(published_keys: list) ->
     ("published_alg", "token_alg"), [("ES256", "ES384"), ("ES384", "ES256")]
 )
 async def test_rejects_algorithm_that_does_not_match_key(
-    published_keys: list, published_alg: str, token_alg: str
+    tenant: Tenant, published_alg: str, token_alg: str
 ) -> None:
     tenant_key = ECKey(published_alg)
-    published_keys.append(tenant_key.jwk)
-    verifier = _verifier()
+    tenant.keys.append(tenant_key.jwk)
+    verifier = tenant.verifier()
 
     assert await verifier.verify_token(tenant_key.sign()) is not None
     # The tenant's own key, with a header naming the other algorithm.
@@ -155,17 +199,17 @@ async def test_rejects_algorithm_that_does_not_match_key(
     assert await verifier.verify_token(ECKey(token_alg).sign()) is None
 
 
-async def test_rejects_es512_even_when_published(published_keys: list) -> None:
+async def test_rejects_es512_even_when_published(tenant: Tenant) -> None:
     key = ECKey("ES512")
-    published_keys.append(key.jwk)
+    tenant.keys.append(key.jwk)
 
-    assert await _verifier().verify_token(key.sign()) is None
+    assert await tenant.rejects(tenant.verifier(), key.sign())
 
 
-async def test_rejects_rs256_even_when_published(published_keys: list) -> None:
+async def test_rejects_rs256_even_when_published(tenant: Tenant) -> None:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     numbers = private_key.public_key().public_numbers()
-    published_keys.append(
+    tenant.keys.append(
         {
             "kty": "RSA",
             "n": _b64(numbers.n.to_bytes(256, "big")),
@@ -179,15 +223,16 @@ async def test_rejects_rs256_even_when_published(published_keys: list) -> None:
         signing_input.encode(), padding.PKCS1v15(), hashes.SHA256()
     )
 
-    assert await _verifier().verify_token(f"{signing_input}.{_b64(signature)}") is None
+    token = f"{signing_input}.{_b64(signature)}"
+    assert await tenant.rejects(tenant.verifier(), token)
 
 
 @pytest.mark.parametrize("alg", ["HS256", "none"])
 async def test_rejects_tokens_made_from_the_public_key(
-    published_keys: list, alg: str
+    tenant: Tenant, alg: str
 ) -> None:
     key = ECKey("ES256")
-    published_keys.append(key.jwk)
+    tenant.keys.append(key.jwk)
     pem = key.private_key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     )
@@ -198,46 +243,38 @@ async def test_rejects_tokens_made_from_the_public_key(
         else b""
     )
 
-    assert await _verifier().verify_token(f"{signing_input}.{_b64(signature)}") is None
+    token = f"{signing_input}.{_b64(signature)}"
+    assert await tenant.rejects(tenant.verifier(), token)
 
 
 @pytest.mark.parametrize("token", ["", "not-a-jwt", "a.b.c", "W10.W10.W10"])
-async def test_rejects_malformed_tokens(published_keys: list, token: str) -> None:
-    published_keys.append(ECKey("ES384").jwk)
+async def test_rejects_malformed_tokens(tenant: Tenant, token: str) -> None:
+    tenant.keys.append(ECKey("ES384").jwk)
 
-    assert await _verifier().verify_token(token) is None
+    assert await tenant.verifier().verify_token(token) is None
 
 
-async def test_es384_still_checks_issuer_audience_and_expiry(
-    published_keys: list,
-) -> None:
+async def test_es384_still_checks_issuer_audience_and_expiry(tenant: Tenant) -> None:
     key = ECKey("ES384", "p384")
-    published_keys.extend([*GOLDEN_ES384["jwks"]["keys"], key.jwk])
+    tenant.keys.extend([*GOLDEN_ES384["jwks"]["keys"], key.jwk])
     golden = GOLDEN_ES384["token"]
     other = "https://other.example.test/"
-
-    assert await _golden_verifier(issuer=other).verify_token(golden) is None
-    assert (
-        await _golden_verifier(
-            origin_resource=other, bundle_proxy_resource=other
-        ).verify_token(golden)
-        is None
+    other_issuer = tenant.golden_verifier(issuer=other)
+    other_audience = tenant.golden_verifier(
+        origin_resource=other, bundle_proxy_resource=other
     )
-    assert await _verifier().verify_token(key.sign(exp=1_700_000_000)) is None
+
+    assert await tenant.rejects(other_issuer, golden)
+    assert await tenant.rejects(other_audience, golden)
+    assert await tenant.rejects(tenant.verifier(), key.sign(exp=1_700_000_000))
 
 
 async def test_es384_still_checks_required_scopes_and_client_id(
-    published_keys: list,
+    tenant: Tenant,
 ) -> None:
     key = ECKey("ES384")
-    published_keys.append(key.jwk)
-    provider = McpbundlesConnectProvider(
-        listing_slug="demo",
-        base_url="https://mcp.example.com",
-        public_config=SAMPLE_PUBLIC_CONFIG,
-        required_scopes=["read"],
-    )
-    verify = provider.token_verifier.verify_token
+    tenant.keys.append(key.jwk)
+    verify = tenant.verifier(required_scopes=["read"]).verify_token
 
     assert await verify(key.sign(scope="read write")) is not None
     assert await verify(key.sign(scope="write")) is None
